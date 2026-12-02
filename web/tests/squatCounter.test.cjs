@@ -336,3 +336,35 @@ test('legLooksComplete：两条腿都完整 → side=both', () => {
   assert.equal(r.ok, true)
   assert.equal(r.side, 'both')
 })
+
+// ---------------------------------------------------------------- 合理性门限（实测回归）
+
+test('landmark 崩塌导致的 0° 帧不得计为一次动作', () => {
+  let s = createSquatState()
+  let reps = 0
+  const t0 = 1000
+
+  s = feedSquatAngle(s, 175, t0).state
+  s = feedSquatAngle(s, 90, t0 + 700).state
+  let r = feedSquatAngle(s, 175, t0 + 1500)
+  s = r.state
+  if (r.rep) reps++
+
+  // 崩塌帧：角度 0°（髋膝两点重合），持续超过 minRepMs
+  s = feedSquatAngle(s, 0, t0 + 1600).state
+  s = feedSquatAngle(s, 0, t0 + 1900).state
+  r = feedSquatAngle(s, 175, t0 + 2300)
+  s = r.state
+  if (r.rep) reps++
+
+  assert.equal(reps, 1, '崩塌帧不应额外计一次')
+})
+
+test('minValidAngle 设为 0 时 0° 帧会被当成蹲底（证明门限在起作用）', () => {
+  const cfg = { ...DEFAULT_SQUAT_CONFIG, minValidAngle: 0 }
+  let s = createSquatState()
+  s = feedSquatAngle(s, 175, 0, cfg).state
+  s = feedSquatAngle(s, 0, 700, cfg).state
+  const r = feedSquatAngle(s, 175, 1500, cfg)
+  assert.ok(r.rep, '门限关掉后 0° 帧会被当成蹲底')
+})

@@ -31,6 +31,14 @@ export interface SquatConfig {
   /** 一次动作的最短时长（ms），即"冷却时间" */
   minRepMs: number
   /**
+   * 合法角度下限（度）。
+   *
+   * 实测教训：某帧 landmark 崩塌时，髋膝两点重合，膝角会算出 0°。
+   * 而状态机只判断"角 ≤ bottomAngle(100°) 即到蹲底"，0° 当然满足 → 记一次假动作。
+   * 真实深蹲膝角不可能低于 20°，所以低于此值的帧按"无效帧"丢弃，不做状态转移。
+   */
+  minValidAngle: number
+  /**
    * 一次动作的最长时长（ms）。
    * 实测教训：没有这个上限时，人走出画面、两分钟后回来站直，
    * 会被算成一次"深蹲"，库里出现 duration=126809ms 的假记录。
@@ -42,6 +50,7 @@ export const DEFAULT_SQUAT_CONFIG: SquatConfig = {
   standAngle: 160,
   bottomAngle: 100,
   minRepMs: 600,
+  minValidAngle: 15,
   maxRepMs: 8000,
 }
 
@@ -88,6 +97,10 @@ export function feedSquatAngle(
 ): FeedResult {
   // 无效帧（NaN / Infinity）直接原样返回，不污染状态
   if (!Number.isFinite(angle)) {
+    return { state, rep: null }
+  }
+  // 不合理测量（landmark 崩塌导致 0°~几度）：当作无效帧，不做任何状态转移
+  if (angle < cfg.minValidAngle) {
     return { state, rep: null }
   }
 
