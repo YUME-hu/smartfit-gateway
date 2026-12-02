@@ -64,6 +64,11 @@ export interface SquatState {
   repStartedAt: number | null
   /** 本次动作是否真的到过蹲底（决定要不要计数） */
   reachedBottom: boolean
+  /**
+   * 上一个**有效**膝角。landmark 崩塌（算出 0° 这种不可能值）时沿用它，
+   * 而不是丢弃整帧 —— 丢弃会让"崩塌恰好发生在蹲底"的动作彻底不计数（实测 15 个只剩 9 个）。
+   */
+  lastValidAngle: number
 }
 
 export function createSquatState(): SquatState {
@@ -73,6 +78,7 @@ export function createSquatState(): SquatState {
     minAngleInRep: 180,
     repStartedAt: null,
     reachedBottom: false,
+    lastValidAngle: 180,
   }
 }
 
@@ -99,12 +105,15 @@ export function feedSquatAngle(
   if (!Number.isFinite(angle)) {
     return { state, rep: null }
   }
-  // 不合理测量（landmark 崩塌导致 0°~几度）：当作无效帧，不做任何状态转移
-  if (angle < cfg.minValidAngle) {
-    return { state, rep: null }
+  // 不合理测量（landmark 崩塌导致 0°~几度）：沿用上一个有效角度继续跑，
+  // 而不是丢弃整帧 —— 崩塌常常恰好发生在蹲到最深处，丢弃会让那一次动作不计数。
+  let a = angle
+  if (a < cfg.minValidAngle) {
+    a = state.lastValidAngle
   }
 
-  let s: SquatState = state
+  // 有效角度顺带更新"上一个有效值"，供崩塌帧沿用
+  let s: SquatState = a === angle ? { ...state, lastValidAngle: a } : state
   let rep: RepEvent | null = null
 
   // 超时保护：动作拖太久说明人已经不在做动作了（走开/画面丢失），直接作废
@@ -116,31 +125,31 @@ export function feedSquatAngle(
     const before = s.phase
 
     if (s.phase === 'standing') {
-      if (angle < cfg.standAngle) {
+      if (a < cfg.standAngle) {
         s = {
           ...s,
           phase: 'descending',
           repStartedAt: nowMs,
-          minAngleInRep: angle,
+          minAngleInRep: a,
           reachedBottom: false,
         }
       }
     } else if (s.phase === 'descending') {
-      s = { ...s, minAngleInRep: Math.min(s.minAngleInRep, angle) }
-      if (angle <= cfg.bottomAngle) {
+      s = { ...s, minAngleInRep: Math.min(s.minAngleInRep, a) }
+      if (a <= cfg.bottomAngle) {
         s = { ...s, phase: 'bottom', reachedBottom: true }
-      } else if (angle >= cfg.standAngle) {
+      } else if (a >= cfg.standAngle) {
         // 浅蹲又站回去了：丢弃这次，不算
         s = { ...s, phase: 'standing', repStartedAt: null, minAngleInRep: 180, reachedBottom: false }
       }
     } else if (s.phase === 'bottom') {
-      if (angle > cfg.bottomAngle) {
+      if (a > cfg.bottomAngle) {
         s = { ...s, phase: 'ascending' }
       }
     } else {
       // ascending
-      s = { ...s, minAngleInRep: Math.min(s.minAngleInRep, angle) }
-      if (angle >= cfg.standAngle) {
+      s = { ...s, minAngleInRep: Math.min(s.minAngleInRep, a) }
+      if (a >= cfg.standAngle) {
         const startedAt = s.repStartedAt ?? nowMs
         const duration = nowMs - startedAt
         if (s.reachedBottom && duration >= cfg.minRepMs) {
@@ -161,7 +170,7 @@ export function feedSquatAngle(
         } else {
           s = { ...s, phase: 'standing', repStartedAt: null, minAngleInRep: 180, reachedBottom: false }
         }
-      } else if (angle <= cfg.bottomAngle) {
+      } else if (a <= cfg.bottomAngle) {
         // 站起来一半又蹲回去，继续算同一次动作
         s = { ...s, phase: 'bottom', reachedBottom: true }
       }
